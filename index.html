@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Calendar Productivity App</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body {
+    font-family: Arial;
+    background:#0f172a;
+    color:white;
+    padding:20px;
+}
+.container {
+    max-width:800px;
+    margin:auto;
+    background:#1e293b;
+    padding:20px;
+    border-radius:12px;
+}
+input, button {
+    width:100%;
+    padding:8px;
+    margin:5px 0;
+    border-radius:6px;
+    border:none;
+}
+input { background:#334155; color:white; }
+button { background:#22c55e; color:white; cursor:pointer; }
+button:hover { background:#16a34a; }
+.logout { background:#ef4444; }
+
+.calendar {
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    gap:5px;
+    margin-top:15px;
+}
+.day {
+    background:#334155;
+    padding:10px;
+    border-radius:6px;
+    min-height:80px;
+    font-size:12px;
+    cursor:pointer;
+}
+.day:hover { background:#475569; }
+
+.task {
+    background:#111827;
+    padding:6px;
+    margin-top:4px;
+    border-radius:4px;
+}
+.completed {
+    text-decoration:line-through;
+    opacity:.6;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<div id="authSection">
+<h2>Login / Register</h2>
+<input id="username" placeholder="Username">
+<input id="password" type="password" placeholder="Password">
+<button onclick="register()">Register</button>
+<button onclick="login()">Login</button>
+<p id="message"></p>
+</div>
+
+<div id="appSection" style="display:none;">
+<h2>📅 Calendar Productivity</h2>
+<p>Welcome, <b id="userDisplay"></b></p>
+<button class="logout" onclick="logout()">Logout</button>
+
+<h3>Add Task</h3>
+<input id="taskInput" placeholder="Task Name">
+<input type="date" id="taskDate">
+<input type="time" id="taskTime">
+<button onclick="addTask()">Add Task</button>
+
+<h3>Calendar</h3>
+<div id="calendar" class="calendar"></div>
+
+<h3>Tasks for Selected Day</h3>
+<div id="dailyTasks"></div>
+
+<h3>📊 Analytics</h3>
+<canvas id="chart"></canvas>
+
+</div>
+</div>
+
+<script>
+let users = JSON.parse(localStorage.getItem("users")) || {};
+let currentUser = localStorage.getItem("currentUser");
+let selectedDate = null;
+let chartInstance = null;
+
+const authSection = document.getElementById("authSection");
+const appSection = document.getElementById("appSection");
+const message = document.getElementById("message");
+const userDisplay = document.getElementById("userDisplay");
+
+if(currentUser && users[currentUser]) showApp();
+else showAuth();
+
+function save(){
+    localStorage.setItem("users", JSON.stringify(users));
+}
+
+function showApp(){
+    authSection.style.display="none";
+    appSection.style.display="block";
+    userDisplay.innerText=currentUser;
+    buildCalendar();
+    buildChart();
+}
+
+function showAuth(){
+    authSection.style.display="block";
+    appSection.style.display="none";
+}
+
+/* AUTH */
+
+function register(){
+    const u=username.value.trim();
+    const p=password.value.trim();
+    if(!u||!p) return message.innerText="Fill all fields";
+    if(users[u]) return message.innerText="User exists";
+
+    users[u]={password:p,tasks:[],log:{}};
+    save();
+    message.innerText="Registered!";
+}
+
+function login(){
+    const u=username.value.trim();
+    const p=password.value.trim();
+    if(!users[u]||users[u].password!==p)
+        return message.innerText="Invalid login";
+
+    currentUser=u;
+    localStorage.setItem("currentUser",u);
+    showApp();
+}
+
+function logout(){
+    localStorage.removeItem("currentUser");
+    currentUser=null;
+    showAuth();
+}
+
+/* TASKS */
+
+function addTask(){
+    const text=taskInput.value.trim();
+    const date=taskDate.value;
+    const time=taskTime.value;
+    if(!text||!date||!time) return;
+
+    users[currentUser].tasks.push({
+        id:Date.now(),
+        text,date,time,completed:false
+    });
+
+    save();
+    taskInput.value="";
+    buildCalendar();
+    if(selectedDate===date) showDailyTasks();
+}
+
+function showDailyTasks(){
+    const box=document.getElementById("dailyTasks");
+    box.innerHTML="";
+
+    users[currentUser].tasks
+    .filter(t=>t.date===selectedDate)
+    .sort((a,b)=>a.time.localeCompare(b.time))
+    .forEach(t=>{
+        const div=document.createElement("div");
+        div.className="task";
+
+        div.innerHTML=`
+            ${t.time} - 
+            <span class="${t.completed?'completed':''}">
+            ${t.text}
+            </span>
+            <button onclick="toggleTask(${t.id})">
+            ${t.completed?"Undo":"Done"}
+            </button>
+        `;
+        box.appendChild(div);
+    });
+}
+
+function toggleTask(id){
+    users[currentUser].tasks =
+        users[currentUser].tasks.map(t=>{
+            if(t.id===id){
+                if(!t.completed){
+                    let today=new Date().toISOString().split("T")[0];
+                    users[currentUser].log[today]=(users[currentUser].log[today]||0)+1;
+                }
+                return {...t,completed:!t.completed};
+            }
+            return t;
+        });
+
+    save();
+    showDailyTasks();
+    buildChart();
+}
+
+/* CALENDAR */
+
+function buildCalendar(){
+    const cal=document.getElementById("calendar");
+    cal.innerHTML="";
+
+    let now=new Date();
+    let year=now.getFullYear();
+    let month=now.getMonth();
+    let days=new Date(year,month+1,0).getDate();
+
+    for(let d=1; d<=days; d++){
+        let dateStr=`${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+        const div=document.createElement("div");
+        div.className="day";
+        div.innerHTML=`<b>${d}</b>`;
+
+        if(users[currentUser].tasks.some(t=>t.date===dateStr)){
+            div.style.background="#22c55e33";
+        }
+
+        div.onclick=()=>{
+            selectedDate=dateStr;
+            showDailyTasks();
+        };
+
+        cal.appendChild(div);
+    }
+}
+
+/* ANALYTICS */
+
+function buildChart(){
+    const ctx=document.getElementById("chart").getContext("2d");
+    const log=users[currentUser].log;
+
+    const labels=Object.keys(log);
+    const data=Object.values(log);
+
+    if(chartInstance){
+        chartInstance.destroy();
+    }
+
+    chartInstance = new Chart(ctx,{
+        type:"bar",
+        data:{
+            labels:labels,
+            datasets:[{
+                label:"Completed Tasks",
+                data:data
+            }]
+        },
+        options:{ responsive:true }
+    });
+}
+
+/* SERVICE WORKER */
+
+if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js");
+    });
+}
+</script>
+
+</body>
+</html>
